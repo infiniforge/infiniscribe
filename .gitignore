@@ -13,3 +13,8 @@ local.properties
 Thumbs.db
 
 /libraries/
+
+# Local diagnostic captures
+/infinifolder-*.log
+/infinifolder-*.json
+/infinifolder-debug-*.png

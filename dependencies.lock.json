@@ -15,7 +15,7 @@
     },
     "libinfiniselect": {
       "url": "https://github.com/infiniforge/libinfiniselect.git",
-      "commit": "c5bb41fbe2416c59350a77a196c1ae9620a06c47"
+      "commit": "45c3bf35b00b1f4476dafe81bd5e860dfea8d55d"
     },
     "libinfinisound": {
       "url": "https://github.com/infiniforge/libinfinisound.git",

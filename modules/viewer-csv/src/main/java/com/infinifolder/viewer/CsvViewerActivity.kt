@@ -21,6 +21,10 @@ import io.github.gretchycat.infiniscribe.TableDocument
 import io.github.gretchycat.infiniscribe.TableDocuments
 import io.github.gretchycat.infiniscribe.TableChunk
 import io.github.gretchycat.infiniscribe.TableChunkReader
+import io.github.gretchycat.infiniselect.FileSelectionContract
+import io.github.gretchycat.infiniselect.InfiniSelect
+import io.github.gretchycat.infiniselect.SaveRequest
+import io.github.gretchycat.infiniselect.StorageAccess
 import io.github.gretchycat.infinistream.CancellationToken
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -67,12 +71,21 @@ class CsvViewerActivity : ViewerActivity() {
     private lateinit var previousColumns: Button
     private lateinit var nextColumns: Button
     private lateinit var columnsLabel: TextView
+    private val columnWidths = mutableMapOf<Int, Int>()
+    private var activeResizeColumn = -1
+    private var resizeStartX = 0f
+    private var resizeStartWidth = 0
     private var uri: Uri? = null
     private var displayName: String = "spreadsheet.csv"
     private var originalData: MutableList<MutableList<String>> = mutableListOf()
     private var filteredData: List<Pair<Long, List<String>>> = emptyList() // Pair<OriginalRowIndex, RowData>
     private var delimiter: Char = ','
     private var isDirty = false
+    private var editGeneration = 0L
+    private var isSaving = false
+    private var pendingSaveAsGeneration = 0L
+    private var pendingSaveAsBytes: ByteArray? = null
+    private var pendingSaveAsCompletion: (() -> Unit)? = null
 
     private lateinit var rootLayout: FrameLayout
     private lateinit var searchInput: EditText
@@ -80,6 +93,7 @@ class CsvViewerActivity : ViewerActivity() {
     private lateinit var statsTextView: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var saveBtn: Button
+    private lateinit var titleView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -150,7 +164,7 @@ class CsvViewerActivity : ViewerActivity() {
         }
         toolbar.addView(backBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
 
-        val titleView = TextView(this).apply {
+        titleView = TextView(this).apply {
             text = displayName
             setTextColor(if (isDark) Color.WHITE else Color.BLACK)
             textSize = 16f
@@ -164,7 +178,8 @@ class CsvViewerActivity : ViewerActivity() {
             text = "Save"
             textSize = 12f
             setTextColor(0xFF4CAF50.toInt())
-            visibility = View.GONE
+            visibility = if (isDirty) View.VISIBLE else View.GONE
+            isEnabled = !isSaving
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(6).toFloat()
@@ -510,7 +525,7 @@ class CsvViewerActivity : ViewerActivity() {
         }
     }
 
-    private fun applyFilter(query: String) {
+    private fun applyFilter(query: String, scrollToRow: Long? = null) {
         if(workbookReader!=null){filterWorkbook(query);return}
         if (!documentFullyLoaded) { loadSpreadsheet(); return }
         val q = query.trim().lowercase()
@@ -520,7 +535,14 @@ class CsvViewerActivity : ViewerActivity() {
         headerRow = originalData.firstOrNull()
         totalDataRows = (originalData.size - 1).coerceAtLeast(0).toLong()
         rowCountRunning = false; countTask?.cancel(true)
-        renderTable(preservePosition = false)
+        renderTable(preservePosition = scrollToRow == null)
+        scrollToRow?.let { rowId ->
+            rowList.post {
+                if (isDestroyed || isFinishing) return@post
+                val position = filteredData.indexOfFirst { it.first == rowId }
+                if (position >= 0) rowList.setSelection(position)
+            }
+        }
     }
 
     private fun loadForEditing(row: Long, column: Int) {
@@ -568,7 +590,7 @@ class CsvViewerActivity : ViewerActivity() {
         columnsBar.visibility = if (columnCount > 16) View.VISIBLE else View.GONE
         previousColumns.isEnabled = columnOffset > 0; nextColumns.isEnabled = columnEnd < columnCount
         columnsLabel.text = "${columnOffset + 1}–$columnEnd / $columnCount"
-        (headerContainer.parent as LinearLayout).layoutParams = FrameLayout.LayoutParams(dp(44 + (columnEnd - columnOffset) * 140), -1)
+        (headerContainer.parent as LinearLayout).layoutParams = FrameLayout.LayoutParams(tableContentWidth(), -1)
         headerContainer.removeAllViews()
         headerRow?.let { headerContainer.addView(bindRow(null, 0L, it, true)) }
         rowAdapter.notifyDataSetChanged()
@@ -600,20 +622,43 @@ class CsvViewerActivity : ViewerActivity() {
         }
     }
 
+    private fun columnWidth(column: Int): Int = columnWidths[column] ?: dp(140)
+
+    private fun tableContentWidth(): Int =
+        dp(44) + (columnOffset until columnEnd).sumOf(::columnWidth)
+
     private fun bindRow(recycled: LinearLayout?, id: Long, cells: List<String>, header: Boolean): LinearLayout {
         val row = recycled ?: LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val cellCount = 1 + columnEnd - columnOffset
         if (row.childCount != cellCount) {
             row.removeAllViews()
             repeat(cellCount) { index ->
-                row.addView(TextView(this).apply {
-                    textSize = if (header) 13f else 12f
-                    maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    gravity = if (index == 0) Gravity.CENTER else Gravity.CENTER_VERTICAL
-                    background = GradientDrawable().apply { setStroke(1, if (isDark) 0xFF333333.toInt() else 0xFFD0D0D0.toInt()) }
-                }, LinearLayout.LayoutParams(dp(if (index == 0) 44 else 140), dp(52)))
+                val column = columnOffset + index - 1
+                val cell: View = when {
+                    index == 0 -> TextView(this).apply {
+                        textSize = if (header) 13f else 12f
+                        gravity = Gravity.CENTER
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                    }
+                    header -> createResizableHeaderCell(column)
+                    else -> TextView(this).apply {
+                        textSize = 12f
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                }
+                cell.background = GradientDrawable().apply {
+                    setStroke(1, if (isDark) 0xFF333333.toInt() else 0xFFD0D0D0.toInt())
+                }
+                row.addView(cell, LinearLayout.LayoutParams(
+                    if (index == 0) dp(44) else columnWidth(column), dp(52)))
+            }
+        } else if (!header) {
+            for (column in columnOffset until columnEnd) {
+                val cell = row.getChildAt(1 + column - columnOffset)
+                cell.layoutParams = cell.layoutParams.apply { width = columnWidth(column) }
             }
         }
         row.setBackgroundColor(if (header) (if (isDark) 0xFF2D2D30.toInt() else 0xFFE0E0E0.toInt())
@@ -626,18 +671,95 @@ class CsvViewerActivity : ViewerActivity() {
         }
         for (column in columnOffset until columnEnd) {
             val value = cells.getOrNull(column).orEmpty()
-            (row.getChildAt(1 + column - columnOffset) as TextView).apply {
-                text = value.take(512)
-                typeface = if (header) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                setTextColor(if (header) (if (isDark) 0xFF9CDCFE.toInt() else 0xFF0D47A1.toInt())
-                    else (if (isDark) 0xFFD4D4D4.toInt() else 0xFF212121.toInt()))
-                setOnClickListener(if (header) null else View.OnClickListener {
-                    if(workbookReader!=null)inspectWorkbookCell(id,column,value)
-                    else if (documentFullyLoaded) promptEditCell(id.toInt(), column, value) else loadForEditing(id, column)
-                })
+            if (header) {
+                val headerCell = row.getChildAt(1 + column - columnOffset) as FrameLayout
+                (headerCell.getChildAt(0) as TextView).apply {
+                    text = value.take(512)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(if (isDark) 0xFF9CDCFE.toInt() else 0xFF0D47A1.toInt())
+                }
+            } else {
+                (row.getChildAt(1 + column - columnOffset) as TextView).apply {
+                    text = value.take(512)
+                    typeface = Typeface.DEFAULT
+                    setTextColor(if (isDark) 0xFFD4D4D4.toInt() else 0xFF212121.toInt())
+                    setOnClickListener(View.OnClickListener {
+                        if (workbookReader != null) inspectWorkbookCell(id, column, value)
+                        else if (documentFullyLoaded) promptEditCell(id.toInt(), column, value) else loadForEditing(id, column)
+                    })
+                }
             }
         }
         return row
+    }
+
+    private fun createResizableHeaderCell(column: Int): FrameLayout {
+        val cell = FrameLayout(this)
+        val label = TextView(this).apply {
+            textSize = 13f
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(10), dp(8), dp(22), dp(8))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        cell.addView(label, FrameLayout.LayoutParams(-1, -1))
+        val grip = View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(1).toFloat()
+                setColor(if (isDark) 0xFF858585.toInt() else 0xFF777777.toInt())
+            }
+            isClickable = false
+        }
+        cell.addView(grip, FrameLayout.LayoutParams(dp(2), dp(24), Gravity.END or Gravity.CENTER_VERTICAL))
+        cell.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    if (event.x < view.width - dp(20)) false
+                    else {
+                        activeResizeColumn = column
+                        resizeStartX = event.rawX
+                        resizeStartWidth = columnWidth(column)
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                        true
+                    }
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (activeResizeColumn != column) false
+                    else {
+                        val width = (resizeStartWidth + (event.rawX - resizeStartX).toInt())
+                            .coerceIn(dp(72), dp(600))
+                        columnWidths[column] = width
+                        updateVisibleColumnWidth(column, width)
+                        true
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (activeResizeColumn != column) false
+                    else {
+                        activeResizeColumn = -1
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                        renderTable()
+                        true
+                    }
+                }
+                else -> activeResizeColumn == column
+            }
+        }
+        return cell
+    }
+
+    private fun updateVisibleColumnWidth(column: Int, width: Int) {
+        val visibleColumn = column - columnOffset
+        if (visibleColumn !in 0 until (columnEnd - columnOffset)) return
+        val childIndex = visibleColumn + 1
+        fun updateRow(row: View?) {
+            val cell = (row as? LinearLayout)?.getChildAt(childIndex) ?: return
+            cell.layoutParams = cell.layoutParams.apply { this.width = width }
+        }
+        updateRow(headerContainer.getChildAt(0))
+        for (index in 0 until rowList.childCount) updateRow(rowList.getChildAt(index))
+        val tableColumn = headerContainer.parent as? LinearLayout ?: return
+        tableColumn.layoutParams = tableColumn.layoutParams.apply { this.width = tableContentWidth() }
     }
 
     private fun promptEditCell(rowIndex: Int, colIndex: Int, currentValue: String) {
@@ -666,8 +788,14 @@ class CsvViewerActivity : ViewerActivity() {
                     while (row.size <= colIndex) row.add("")
                     row[colIndex] = newValue
                     isDirty = true
+                    editGeneration++
                     saveBtn.visibility = View.VISIBLE
-                    applyFilter(searchInput.text.toString())
+                    val filter = searchInput.text.toString().trim()
+                    if (filter.isNotEmpty() && row.none { it.contains(filter, ignoreCase = true) }) {
+                        // Keep the edited row visible when the change makes it stop matching the active filter.
+                        searchInput.setText("")
+                    }
+                    applyFilter(searchInput.text.toString(), scrollToRow = rowIndex.toLong())
                 }
             }
             .setNeutralButton("Copy") { _, _ ->
@@ -679,66 +807,196 @@ class CsvViewerActivity : ViewerActivity() {
             .show()
     }
 
-    private fun saveSpreadsheet() {
+    private fun saveSpreadsheet(onSaved: (() -> Unit)? = null) {
         if(workbookReader!=null){Toast.makeText(this,"Office workbooks are read-only",Toast.LENGTH_LONG).show();return}
+        if (isSaving) return
         if (!documentFullyLoaded) {
             Toast.makeText(this, "Only fully loaded documents can be edited or saved", Toast.LENGTH_LONG).show()
             return
         }
 
-        val u = uri ?: return
-        val metadata = tableMetadata ?: return
-        val formatted = TableDocuments.format(TableDocument(originalData, delimiter, metadata))
-        val csvText = formatted.text
-
-        progressBar.visibility = View.VISIBLE
-        Thread {
-            val res = MediaSourceAdapter.saveContent(this, u, formatted.bytes, loadedRevision)
-            runOnUiThread {
-                progressBar.visibility = View.GONE
-                if (res is com.infinifolder.model.ProviderResult.Success) {
-                    loadedRevision = com.infinifolder.storage.ContentRevision.of(formatted.bytes)
-                    isDirty = false
-                    saveBtn.visibility = View.GONE
-                    Toast.makeText(this, "Spreadsheet saved successfully", Toast.LENGTH_SHORT).show()
-                } else {
-                    promptSaveAs(csvText)
-                }
-            }
-        }.start()
+        val target = uri ?: run { Toast.makeText(this, "No spreadsheet location to save to", Toast.LENGTH_LONG).show(); return }
+        val metadata = tableMetadata ?: run { Toast.makeText(this, "Spreadsheet data is not ready to save", Toast.LENGTH_LONG).show(); return }
+        val bytes = try {
+            TableDocuments.format(TableDocument(originalData.map { it.toList() }, delimiter, metadata)).bytes
+        } catch (error: Exception) {
+            Toast.makeText(this, "Cannot format spreadsheet: ${error.message}", Toast.LENGTH_LONG).show()
+            return
+        }
+        writeSpreadsheet(target, bytes, loadedRevision, editGeneration, onSaved)
     }
 
-    private fun promptSaveAs(content: String) {
-        val input = EditText(this).apply {
-            setText(displayName)
-            setSelectAllOnFocus(true)
+    private fun saveAsSpreadsheet(onSaved: (() -> Unit)? = null) {
+        if (workbookReader != null) {
+            Toast.makeText(this, "Office workbooks are read-only", Toast.LENGTH_LONG).show()
+            return
         }
-        val container = FrameLayout(this).apply {
-            setPadding(dp(20), dp(10), dp(20), dp(10))
-            addView(input)
+        if (!documentFullyLoaded) {
+            Toast.makeText(this, "Only fully loaded documents can be edited or saved", Toast.LENGTH_LONG).show()
+            return
         }
+        val metadata = tableMetadata ?: run {
+            Toast.makeText(this, "Spreadsheet data is not ready to save", Toast.LENGTH_LONG).show()
+            return
+        }
+        val bytes = try {
+            TableDocuments.format(TableDocument(originalData.map { it.toList() }, delimiter, metadata)).bytes
+        } catch (error: Exception) {
+            Toast.makeText(this, "Cannot format spreadsheet: ${error.message}", Toast.LENGTH_LONG).show()
+            return
+        }
+        promptSaveAs(bytes, editGeneration, onSaved)
+    }
 
-        AlertDialog.Builder(this)
-            .setTitle("Save As…")
-            .setMessage("Source is read-only. Save a copy to local storage:")
-            .setView(container)
-            .setPositiveButton("Save") { _, _ ->
-                val newName = input.text.toString().trim()
-                if (newName.isNotEmpty()) {
-                    val destDir = getExternalFilesDir(null) ?: filesDir
-                    val destFile = java.io.File(destDir, newName)
-                    try {
-                        destFile.writeText(content)
-                        Toast.makeText(this, "Saved to ${destFile.absolutePath}", Toast.LENGTH_LONG).show()
-                        isDirty = false
-                        saveBtn.visibility = View.GONE
-                    } catch (e: Exception) {
-                        Toast.makeText(this, "Failed to save: ${e.message}", Toast.LENGTH_SHORT).show()
+    private fun writeSpreadsheet(target: Uri, bytes: ByteArray,
+        expectedRevision: com.infinifolder.storage.ContentRevision?, generation: Long,
+        onSaved: (() -> Unit)? = null) {
+        isSaving = true
+        saveBtn.isEnabled = false
+        progressBar.visibility = View.VISIBLE
+        Thread({
+            val result = runCatching {
+                InfiniSelect.save(
+                    context = this,
+                    target = target,
+                    contents = bytes,
+                    expectedRevision = expectedRevision,
+                    provider = com.infinifolder.storage.ViewerStorage.get(this).provider,
+                )
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                isSaving = false
+                saveBtn.isEnabled = true
+                progressBar.visibility = View.GONE
+                when (val outcome = result.getOrNull()) {
+                    is com.infinifolder.model.ProviderResult.Success -> {
+                        uri = target
+                        loadedRevision = com.infinifolder.storage.ContentRevision.of(bytes)
+                        val savedCurrentSnapshot = editGeneration == generation
+                        if (savedCurrentSnapshot) {
+                            isDirty = false
+                            saveBtn.visibility = View.GONE
+                        } else {
+                            isDirty = true
+                            saveBtn.visibility = View.VISIBLE
+                        }
+                        Toast.makeText(this, "Spreadsheet saved successfully", Toast.LENGTH_SHORT).show()
+                        if (savedCurrentSnapshot) onSaved?.invoke()
+                    }
+                    is com.infinifolder.model.ProviderResult.Failure -> offerSaveOptions(
+                        target, bytes, outcome.message, generation, onSaved,
+                        overwriteAllowed = hasRevisionConflict(outcome.cause),
+                    )
+                    is com.infinifolder.model.ProviderResult.Unsupported -> offerSaveOptions(
+                        target, bytes, "This location does not support saving", generation, onSaved,
+                    )
+                    null -> {
+                        val error = result.exceptionOrNull()
+                        offerSaveOptions(
+                            target, bytes, error?.message ?: "The save failed", generation, onSaved,
+                            overwriteAllowed = hasRevisionConflict(error),
+                        )
                     }
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }, "csv-save").start()
+    }
+
+    private fun offerSaveOptions(
+        target: Uri,
+        bytes: ByteArray,
+        reason: String,
+        generation: Long,
+        onSaved: (() -> Unit)? = null,
+        overwriteAllowed: Boolean = false,
+    ) {
+        InfiniSelect.showSaveFailureOptions(
+            activity = this,
+            reason = reason,
+            overwriteAllowed = overwriteAllowed,
+            onOverwrite = { writeSpreadsheet(target, bytes, expectedRevision = null, generation = generation, onSaved = onSaved) },
+            onSaveAs = { promptSaveAs(bytes, generation, onSaved) },
+        )
+    }
+
+    private fun hasRevisionConflict(error: Throwable?): Boolean {
+        var cause = error
+        while (cause != null) {
+            if (cause is com.infinifolder.storage.RevisionConflictException) return true
+            cause = cause.cause
+        }
+        return false
+    }
+
+    private fun promptSaveAs(content: ByteArray, generation: Long, onSaved: (() -> Unit)? = null) {
+        val mime = if (delimiter == '\t') "text/tab-separated-values" else "text/csv"
+        val fileName = displayName.substringAfterLast('/').substringAfterLast('\\')
+            .replace("\u0000", "").trim().takeIf { it.isNotEmpty() && it !in setOf(".", "..") }
+            ?: "spreadsheet.csv"
+        try {
+            val source = InfiniSelect.createDocument(this, fileName, mime, content)
+            val request = SaveRequest(
+                clientId = "infiniscribe",
+                displayName = "InfiniScribe",
+                fileName = fileName,
+                mimeType = mime,
+                sourceUri = source,
+                sourceSizeBytes = content.size.toLong(),
+            )
+            pendingSaveAsGeneration = generation
+            pendingSaveAsBytes = content
+            pendingSaveAsCompletion = onSaved
+            InfiniSelect.saveAs(this, request, SAVE_AS_REQUEST_CODE, onCancel = {
+                pendingSaveAsGeneration = 0L
+                pendingSaveAsBytes = null
+                pendingSaveAsCompletion = null
+            })
+        } catch (error: Exception) {
+            pendingSaveAsGeneration = 0L
+            pendingSaveAsBytes = null
+            pendingSaveAsCompletion = null
+            Toast.makeText(this, "Cannot open Save As: ${error.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Android, retained for compatibility with the app's min SDK")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SAVE_AS_REQUEST_CODE) return
+        val generation = pendingSaveAsGeneration
+        val bytes = pendingSaveAsBytes
+        val onSaved = pendingSaveAsCompletion
+        pendingSaveAsGeneration = 0L
+        pendingSaveAsBytes = null
+        pendingSaveAsCompletion = null
+        if (resultCode == Activity.RESULT_OK &&
+            data?.getBooleanExtra(FileSelectionContract.EXTRA_SAVE_SUCCESS, false) == true) {
+            val savedUri = data.data
+            if (savedUri == null || bytes == null) {
+                Toast.makeText(this, "Save As completed without a readable file reference", Toast.LENGTH_LONG).show()
+                return
+            }
+            val savedName = data.getStringExtra(FileSelectionContract.EXTRA_SAVE_RESULT_NAME) ?: displayName
+            uri = savedUri
+            displayName = savedName
+            titleView.text = savedName
+            loadedRevision = com.infinifolder.storage.ContentRevision.of(bytes)
+            StorageAccess.persist(this, data)
+            val savedCurrentSnapshot = editGeneration == generation
+            if (savedCurrentSnapshot) {
+                isDirty = false
+                saveBtn.visibility = View.GONE
+            } else {
+                isDirty = true
+                saveBtn.visibility = View.VISIBLE
+            }
+            Toast.makeText(this, "Spreadsheet copy saved as $savedName", Toast.LENGTH_SHORT).show()
+            if (savedCurrentSnapshot) onSaved?.invoke()
+        } else {
+            val error = data?.getStringExtra(FileSelectionContract.EXTRA_SAVE_ERROR)
+            if (!error.isNullOrBlank()) Toast.makeText(this, "Save As failed: $error", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openExternally() {
@@ -766,12 +1024,16 @@ class CsvViewerActivity : ViewerActivity() {
 
     override fun onBackPressed() {
         if (isDirty) {
-            AlertDialog.Builder(this)
-                .setTitle("Discard changes?")
-                .setMessage("You have unsaved spreadsheet changes. Discard them?")
-                .setPositiveButton("Discard") { _, _ -> returnToFileManager() }
-                .setNegativeButton("Keep editing", null)
-                .show()
+            if (isSaving) {
+                Toast.makeText(this, "Please wait for the spreadsheet save to finish", Toast.LENGTH_SHORT).show()
+                return
+            }
+            InfiniSelect.showUnsavedChangesOptions(
+                activity = this,
+                onSave = { saveSpreadsheet { returnToFileManager() } },
+                onSaveAs = { saveAsSpreadsheet { returnToFileManager() } },
+                onDiscard = { returnToFileManager() },
+            )
             return
         }
         super.onBackPressed()
@@ -806,6 +1068,8 @@ class CsvViewerActivity : ViewerActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val SAVE_AS_REQUEST_CODE = 902
+
         // Compatibility entry points; parsing and formatting are owned by the JVM Scribe library.
         fun detectDelimiter(sample: String, fileName: String = ""): Char = DelimitedText.detectDelimiter(sample, fileName)
         fun parseCsv(text: String, delim: Char = ','): List<List<String>> = DelimitedText.parseCsv(text, delim)

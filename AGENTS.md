@@ -6,7 +6,7 @@ InfiniScribe is Infiniforge's standalone document viewer. Its intended scope is 
 
 - Build this repository from its own checkout with its pinned library dependencies and documented Android toolchain. Do not depend on sibling application source, build outputs, or workspace-level paths.
 - Keep this app's Gradle build independent. Viewer modules inside this repository are appropriate; another application is not a Gradle module or source dependency.
-- Use Android SAF and granted content URIs to open documents. Use Infinifolder's storage interfaces when available, while preserving usable local/SAF workflows when it is absent.
+- Use the pinned libinfiniselect APIs for file selection, source resolution, URI grants, and user-chosen save destinations. Do not call SAF picker APIs or implement a separate storage picker directly; libinfiniselect may use SAF internally as its fallback. Preserve usable local-file workflows when Infinifolder is absent.
 - Keep reusable parsing and format support in linked library APIs where appropriate. Keep document-viewer UI, navigation, and app-owned state in this application.
 - Preserve URI grants and source identity across handoffs. Do not read another application's private files or persist temporary access links as document identity.
 

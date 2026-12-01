@@ -78,9 +78,16 @@ presentation, and loading cancels before worker cleanup releases them.
 
 `CsvViewerActivity` parses comma- and tab-delimited tables with quoted fields and
 embedded newlines, quote-aware delimiter detection, row numbering, column
-search/filtering, cell inspection/editing, and in-place saving. Cell whitespace
-is preserved, and UTF-8 BOMs are removed from the first cell while retained in
-the original bytes used for guarded saves:
+search/filtering, cell inspection/editing, and in-place saving. Drag a column
+header's right edge to resize it for display; the width is session-only and is
+never added to CSV/TSV data. After a cell edit, the view returns to that row.
+The unsaved-changes prompt uses libinfiniselect's shared Save, Save As, Discard,
+and Cancel choices. Save overwrites the opened file when its revision still
+matches; Save As lets the user change the filename or destination. If the source
+changed since it was opened, the shared save-failure prompt offers an explicit
+overwrite retry or Save As. After Save As, the editor continues with the saved
+copy. Cell whitespace is preserved, and UTF-8 BOMs are removed from the first
+cell while retained in the original bytes used for guarded saves:
 
 - **Extensions & MIME**: `.csv`, `.tsv` (`text/csv`, `text/tab-separated-values`)
 

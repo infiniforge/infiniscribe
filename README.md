@@ -12,14 +12,15 @@ optional backends in `libinfiniscribe`. The shared image viewer is supplied by
 
 External files are selected through libinfiniselect and opened as Android content
 references. Infinifolder supplies advanced remote/container storage when installed.
-Android SAF remains functional without it. No remote clients, torrent engine,
-mounted filesystems, libinfinistore or libinfinivault are bundled in this app.
+Without it, libinfiniselect provides local selection and its SAF fallback. No
+remote clients, torrent engine, mounted filesystems, libinfinistore or
+libinfinivault are bundled in this app.
 Standard ZIP expansion needed by document formats belongs to document processing.
 
 See [InfiniScribe architecture](docs/architecture.md), [storage integration](docs/storage.md),
 and the [documentation index](docs/README.md) for app-owned boundaries and format
-coverage. Infinifolder is an optional provider companion; Infinikey has a separate
-SAF provider and does not use `libinfiniselect`.
+coverage. Infinifolder is an optional provider companion. File selection, source
+resolution, grants, and save destinations use `libinfiniselect`.
 
 Version 0.1.1 pins the corrected libinfiniselect result handoff: the internal
 picker keeps grants already held by this application and excludes ungranted
