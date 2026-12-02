@@ -23,6 +23,7 @@ import io.github.gretchycat.infiniscribe.TableChunk
 import io.github.gretchycat.infiniscribe.TableChunkReader
 import io.github.gretchycat.infiniselect.FileSelectionContract
 import io.github.gretchycat.infiniselect.InfiniSelect
+import io.github.gretchycat.infiniselect.save
 import io.github.gretchycat.infiniselect.SaveRequest
 import io.github.gretchycat.infiniselect.StorageAccess
 import io.github.gretchycat.infinistream.CancellationToken

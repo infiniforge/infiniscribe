@@ -1268,11 +1268,9 @@ class TextViewerActivity : ViewerActivity(), DebugDumpObserver {
     }
 
     private fun promptSaveAs() {
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = currentMime.ifBlank { "text/plain" }
-            putExtra(Intent.EXTRA_TITLE, currentName.substringBeforeLast('.') + "_edited." + currentName.substringAfterLast('.', "txt"))
-        }
+        val intent = io.github.gretchycat.infiniselect.StorageAccess.createDocumentIntent(
+            this, "infiniscribe", "Save document", currentName.substringBeforeLast('.') + "_edited." +
+                currentName.substringAfterLast('.', "txt"), currentMime.ifBlank { "text/plain" })
         startActivityForResult(intent, 901)
     }
 

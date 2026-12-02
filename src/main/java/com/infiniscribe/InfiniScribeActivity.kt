@@ -94,7 +94,7 @@ class InfiniScribeActivity : Activity() {
             selectorScrollY = data.getIntExtra(FileSelectionContract.EXTRA_RESULT_SCROLL_Y, selectorScrollY).coerceAtLeast(0)
         }
         runCatching {
-            contentResolver.takePersistableUriPermission(uri, data.flags and
+            io.github.gretchycat.infiniselect.StorageAccess.retain(this, uri, data.flags and
                 (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
         }
         openDocument(uri, Intent.ACTION_VIEW, data.flags,

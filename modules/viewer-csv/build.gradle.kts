@@ -15,7 +15,7 @@ dependencies {
     api(project(":document-common"))
     implementation("io.github.gretchycat.libinfiniscribe:scribe-core:0.1.0")
     implementation("io.github.gretchycat.libinfiniscribe:scribe-office:0.1.0")
-    implementation("io.github.gretchycat.libinfiniselect:select-android:0.1.0")
+    implementation("io.github.gretchycat.libinfiniselect:select-storage:0.2.6")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
