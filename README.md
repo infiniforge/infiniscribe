@@ -102,3 +102,5 @@ The updated Canvas/UI pins remove experimental SVG color cycling while preservin
 ## Authoring thumbnails and image-order follow-up
 
 Implementation 746855b passed this checkout's independent build.sh with 17 unit tests and 11 environment cases, source guards and source-pin checks. Canvas/Core preserve ORA/KRA/SVGZ identities and PostScript thumbnail aliases. Shared image UI consumes an optional app-private displayed-order snapshot; external-app launches retain their own navigation context. The fallback list has stable name order. No Folder backend or application dependency was added; visible navigation remains handset acceptance.
+
+Debug builds share [standard screenshot/log export actions](docs/debug-actions.md).

@@ -47,3 +47,5 @@ include(":viewer-font")
 project(":viewer-font").projectDir = file("modules/viewer-font")
 include(":viewer-mindmap")
 project(":viewer-mindmap").projectDir = file("modules/viewer-mindmap")
+
+includeBuild("libraries/libinfinibug")

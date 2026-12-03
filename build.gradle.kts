@@ -35,6 +35,7 @@ android {
 }
 
 dependencies {
+    implementation("org.infiniforge.libinfinibug:bug-android:0.1.0")
     implementation(project(":viewer-mindmap"))
     implementation("io.github.gretchycat.libinfiniui:ui-android:0.1.0")
     implementation("io.github.gretchycat.libinfiniui:ui-image:0.1.0")

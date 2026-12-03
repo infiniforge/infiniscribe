@@ -20,3 +20,5 @@ other linked libraries.
 - [InfiniForge ecosystem map](ECOSYSTEM.md) — generated overview; synchronized from the organization manifest.
 
 - [File selection and storage gateway](storage-gateway.md).
+
+- [Shared debug actions](debug-actions.md): supplied button, long-press destination and report export.

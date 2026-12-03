@@ -27,7 +27,11 @@
     },
     "libinfiniui": {
       "url": "https://github.com/infiniforge/libinfiniui.git",
-      "commit": "07723b9d241a8ab68e3cb5bc6e12a742b1f851a0"
+      "commit": "2aab5eea8da6df23f05a06f04537731802be1649"
+    },
+    "libinfinibug": {
+      "url": "https://github.com/infiniforge/libinfinibug.git",
+      "commit": "fddca6b5cb31ed4456d05efecfa5643724f8b770"
     }
   }
 }

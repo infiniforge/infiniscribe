@@ -36,3 +36,6 @@ InfiniScribe is Infiniforge's standalone document viewer. Its intended scope is 
 - `docs/storage.md` — public API and architecture documentation; read before changing interfaces or behavior.
 - `docs/text-and-document-formats.md` — public API and architecture documentation; read before changing interfaces or behavior.
 - `docs/document-and-ebook-readers.md` — public API and architecture documentation; read before changing interfaces or behavior.
+Use the pinned libinfinibug public API for debug buttons, screenshots, report notes
+and export; see docs/debug-actions.md and libraries/libinfinibug/docs/integration.md.
+Do not add separate debug sharing, pickers, capture or GitHub authorization code.
